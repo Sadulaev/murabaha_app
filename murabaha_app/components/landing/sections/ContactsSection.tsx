@@ -6,7 +6,7 @@ type ContactsSectionProps = {
   onReset: () => void;
 };
 
-const ADDRESS = "г. Грозный, Арзамиева 12, Бизнес-центр 777";
+const ADDRESS = "г. Грозный, Орзамиева 12, Бизнес-центр 777";
 const CALL_PHONE = "+79280137755";
 
 const contactCards = [
