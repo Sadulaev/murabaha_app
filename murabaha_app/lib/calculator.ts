@@ -4,6 +4,18 @@ export const MAX_TERM_MONTHS = 24;
 /** Upper bound for the down-payment slider, as a share of cost. */
 export const MAX_FIRST_PAYMENT_SHARE = 0.8;
 
+/** Inclusive: cost ≤ freeMax → 0 guarantors (legacy default: never free). */
+export const DEFAULT_GUARANTOR_FREE_MAX = 0;
+/** Inclusive: freeMax < cost ≤ oneMax → 1; above → 2. */
+export const DEFAULT_GUARANTOR_ONE_MAX = 100000;
+
+export type GuarantorsCount = 0 | 1 | 2;
+
+export type GuarantorThresholds = {
+  guarantorFreeMax: number;
+  guarantorOneMax: number;
+};
+
 export type CalculatorTerm = {
   months: number;
   markupPercent: number;
@@ -17,6 +29,8 @@ export type CalculatorCategory = {
   /** Inclusive product-cost bounds, in rubles. */
   amountMin: number;
   amountMax: number;
+  guarantorFreeMax: number;
+  guarantorOneMax: number;
   terms: CalculatorTerm[];
 };
 
@@ -63,6 +77,8 @@ export const FALLBACK_CATEGORY: CalculatorCategory = {
   includeFirstPaymentInMarkup: true,
   amountMin: MIN_COST,
   amountMax: MAX_COST,
+  guarantorFreeMax: DEFAULT_GUARANTOR_FREE_MAX,
+  guarantorOneMax: DEFAULT_GUARANTOR_ONE_MAX,
   terms: buildDefaultTerms(),
 };
 
@@ -107,8 +123,70 @@ export type CalculationResult = {
   markupPercent: number;
 };
 
-export function getGuarantorsCount(cost: number) {
-  return cost <= 100000 ? 1 : 2;
+export function getGuarantorsCount(
+  cost: number,
+  thresholds: GuarantorThresholds = {
+    guarantorFreeMax: DEFAULT_GUARANTOR_FREE_MAX,
+    guarantorOneMax: DEFAULT_GUARANTOR_ONE_MAX,
+  },
+): GuarantorsCount {
+  if (!Number.isFinite(cost)) return 0;
+  if (cost <= thresholds.guarantorFreeMax) return 0;
+  if (cost <= thresholds.guarantorOneMax) return 1;
+  return 2;
+}
+
+function formatRubles(value: number): string {
+  return `${value.toLocaleString("ru-RU")} руб`;
+}
+
+/** Landing cards describing guarantor rules for a category. */
+export function getGuarantorRequirementCards(category: CalculatorCategory): Array<{ title: string; text: string }> {
+  const freeMax = Number.isFinite(category.guarantorFreeMax)
+    ? category.guarantorFreeMax
+    : DEFAULT_GUARANTOR_FREE_MAX;
+  const oneMax = Number.isFinite(category.guarantorOneMax)
+    ? category.guarantorOneMax
+    : DEFAULT_GUARANTOR_ONE_MAX;
+  const amountMin = Number.isFinite(category.amountMin) ? category.amountMin : MIN_COST;
+  const amountMax = Number.isFinite(category.amountMax) ? category.amountMax : MAX_COST;
+  const cards: Array<{ title: string; text: string }> = [];
+
+  if (freeMax >= amountMin) {
+    cards.push({
+      title: "Без поручителей",
+      text: `Если сумма до ${formatRubles(freeMax)} включительно, поручители не нужны.`,
+    });
+  }
+
+  if (oneMax > freeMax) {
+    const fromLabel =
+      freeMax >= amountMin ? `свыше ${formatRubles(freeMax)} и ` : "";
+    cards.push({
+      title: "Один поручитель",
+      text: `Если сумма ${fromLabel}до ${formatRubles(oneMax)} включительно, нужен один поручитель.`,
+    });
+  }
+
+  if (oneMax < amountMax) {
+    cards.push({
+      title: "Два поручителя",
+      text: `Если сумма свыше ${formatRubles(oneMax)}, нужны два поручителя.`,
+    });
+  }
+
+  if (cards.length === 0) {
+    const count = getGuarantorsCount(amountMin, { guarantorFreeMax: freeMax, guarantorOneMax: oneMax });
+    if (count === 0) {
+      cards.push({ title: "Без поручителей", text: "Для этой категории поручители не требуются." });
+    } else if (count === 1) {
+      cards.push({ title: "Один поручитель", text: "Для этой категории нужен один поручитель." });
+    } else {
+      cards.push({ title: "Два поручителя", text: "Для этой категории нужны два поручителя." });
+    }
+  }
+
+  return cards;
 }
 
 export function roundToNearestHundred(value: number): number {

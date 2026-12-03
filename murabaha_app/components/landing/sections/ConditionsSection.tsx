@@ -4,6 +4,7 @@ import { type CSSProperties, type FocusEvent, useEffect, useMemo, useState } fro
 import {
   FALLBACK_CATEGORY,
   getCategorySpotlight,
+  getGuarantorRequirementCards,
   type CalculatorCategory,
   type CategorySpotlight,
 } from "@/lib/calculator";
@@ -19,13 +20,7 @@ const METRICS: Array<{ key: keyof Pick<CategorySpotlight, "amountLabel" | "termL
   { key: "downPaymentLabel", label: "первый взнос" },
 ];
 
-type ConditionsSectionProps = {
-  active: boolean;
-  onNext: () => void;
-  categories: CalculatorCategory[];
-};
-
-const requirements = [
+const BASE_REQUIREMENTS = [
   {
     title: "Возраст от 21 года",
     text: "Покупатель и поручитель должны быть старше 21 года.",
@@ -34,15 +29,13 @@ const requirements = [
     title: "Прописка по ЧР",
     text: "Обязательная прописка в Чеченской Республике.",
   },
-  {
-    title: "Один поручитель",
-    text: "Если сумма до 100 000 руб, нужен один поручитель.",
-  },
-  {
-    title: "Два поручителя",
-    text: "Если сумма от 100 000 до 300 000 руб, нужны два поручителя.",
-  },
 ];
+
+type ConditionsSectionProps = {
+  active: boolean;
+  onNext: () => void;
+  categories: CalculatorCategory[];
+};
 
 const advantages = [
   "Онлайн расчёт рассрочки",
@@ -58,11 +51,12 @@ export function ConditionsSection({ active, onNext, categories }: ConditionsSect
   const [focused, setFocused] = useState(false);
   const [pageHidden, setPageHidden] = useState(false);
 
-  const spotlights = useMemo(
-    () => (categories.length > 0 ? categories : [FALLBACK_CATEGORY]).map(getCategorySpotlight),
+  const sourceCategories = useMemo(
+    () => (categories.length > 0 ? categories : [FALLBACK_CATEGORY]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rotationKey, categories],
   );
+  const spotlights = useMemo(() => sourceCategories.map(getCategorySpotlight), [sourceCategories]);
   const rotating = spotlights.length > 1;
   const paused = hovered || focused || pageHidden || !active;
 
@@ -88,6 +82,11 @@ export function ConditionsSection({ active, onNext, categories }: ConditionsSect
 
   const safeIndex = index % spotlights.length;
   const spotlight = spotlights[safeIndex];
+  const activeCategory = sourceCategories[safeIndex] ?? FALLBACK_CATEGORY;
+  const requirements = useMemo(
+    () => [...BASE_REQUIREMENTS, ...getGuarantorRequirementCards(activeCategory)],
+    [activeCategory],
+  );
 
   const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
@@ -202,15 +201,15 @@ export function ConditionsSection({ active, onNext, categories }: ConditionsSect
         </div>
         <div className={styles.cardsColumn}>
           <div className={styles.cardsGrid}>
-            {requirements.map((item, index) => (
+            {requirements.map((item, cardIndex) => (
               <AnimatedText
-                key={item.title}
+                key={`${activeCategory.id}-${item.title}`}
                 as="article"
                 active={active}
-                delay={120 + index * 70}
+                delay={120 + cardIndex * 70}
                 className={styles.card}
               >
-                <span className={styles.cardIndex}>{index + 1}</span>
+                <span className={styles.cardIndex}>{cardIndex + 1}</span>
                 <h2 className={styles.cardTitle}>{item.title}</h2>
                 <p className={styles.cardText}>{item.text}</p>
               </AnimatedText>

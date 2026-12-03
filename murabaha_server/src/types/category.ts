@@ -6,6 +6,37 @@ export const DEFAULT_AMOUNT_MIN = 10_000
 export const DEFAULT_AMOUNT_MAX = 300_000
 export const MAX_AMOUNT_LIMIT = 100_000_000
 
+/**
+ * Guarantor thresholds (inclusive upper bounds, rubles):
+ * cost ≤ freeMax → 0, freeMax < cost ≤ oneMax → 1, cost > oneMax → 2.
+ * Defaults preserve the historical rule: always ≥1, 2 above 100k.
+ */
+export const DEFAULT_GUARANTOR_FREE_MAX = 0
+export const DEFAULT_GUARANTOR_ONE_MAX = 100_000
+
+export type GuarantorsCount = 0 | 1 | 2
+
+export interface GuarantorThresholds {
+  /** Inclusive: cost ≤ freeMax requires 0 guarantors. */
+  guarantorFreeMax: number
+  /** Inclusive: freeMax < cost ≤ oneMax requires 1 guarantor. */
+  guarantorOneMax: number
+}
+
+/** Required guarantor count for a product cost under category thresholds. */
+export function getGuarantorsCount(
+  cost: number,
+  thresholds: GuarantorThresholds = {
+    guarantorFreeMax: DEFAULT_GUARANTOR_FREE_MAX,
+    guarantorOneMax: DEFAULT_GUARANTOR_ONE_MAX,
+  },
+): GuarantorsCount {
+  if (!Number.isFinite(cost)) return 0
+  if (cost <= thresholds.guarantorFreeMax) return 0
+  if (cost <= thresholds.guarantorOneMax) return 1
+  return 2
+}
+
 export interface CategoryTermSetting {
   /** Installment length in months (1..MAX_TERM_MONTHS). */
   months: number
@@ -37,6 +68,10 @@ export interface ProductCategory {
   amountMin: number
   /** Inclusive upper bound of the product cost, in rubles. */
   amountMax: number
+  /** Inclusive: cost ≤ this → 0 guarantors. */
+  guarantorFreeMax: number
+  /** Inclusive: freeMax < cost ≤ this → 1 guarantor; above → 2. */
+  guarantorOneMax: number
   createdAt: string
   updatedAt: string
 }
@@ -53,6 +88,8 @@ export interface ProductCategoryInput {
   includeFirstPaymentInMarkup?: boolean
   amountMin?: number
   amountMax?: number
+  guarantorFreeMax?: number
+  guarantorOneMax?: number
 }
 
 export interface ProductCategoryUpdateInput {
@@ -62,10 +99,18 @@ export interface ProductCategoryUpdateInput {
   includeFirstPaymentInMarkup?: boolean
   amountMin?: number
   amountMax?: number
+  guarantorFreeMax?: number
+  guarantorOneMax?: number
 }
 
 export interface CategorySettingsUpdateInput {
+  name: string
+  isActive: boolean
   includeFirstPaymentInMarkup: boolean
+  amountMin: number
+  amountMax: number
+  guarantorFreeMax: number
+  guarantorOneMax: number
   terms: CategoryTermSetting[]
 }
 
@@ -76,6 +121,8 @@ export interface PublicCategoryConfig {
   includeFirstPaymentInMarkup: boolean
   amountMin: number
   amountMax: number
+  guarantorFreeMax: number
+  guarantorOneMax: number
   terms: Array<{
     months: number
     markupPercent: number

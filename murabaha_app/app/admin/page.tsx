@@ -223,23 +223,37 @@ function PartnersPanel({ token, onUnauthorized }: { token: string; onUnauthorize
   );
 }
 
+const DISCARD_MESSAGE = "Есть несохранённые изменения. Они будут отменены. Продолжить?";
+
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
   const [tab, setTab] = useState<AdminTab>("partners");
+  const [categoriesDirty, setCategoriesDirty] = useState(false);
 
   useEffect(() => {
     const saved = sessionStorage.getItem(TOKEN_KEY);
     if (saved) setToken(saved);
   }, []);
 
+  const confirmDiscard = () => !categoriesDirty || confirm(DISCARD_MESSAGE);
+
   const handleUnauthorized = () => {
     sessionStorage.removeItem(TOKEN_KEY);
+    setCategoriesDirty(false);
     setToken(null);
   };
 
   const handleLogout = () => {
+    if (!confirmDiscard()) return;
     sessionStorage.removeItem(TOKEN_KEY);
+    setCategoriesDirty(false);
     setToken(null);
+  };
+
+  const handleTabChange = (next: AdminTab) => {
+    if (next === tab) return;
+    if (tab === "categories" && !confirmDiscard()) return;
+    setTab(next);
   };
 
   if (!token) {
@@ -259,7 +273,7 @@ export default function AdminPage() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => handleTabChange(item.id)}
                 style={{
                   border: 0,
                   borderRadius: 999,
@@ -287,7 +301,11 @@ export default function AdminPage() {
         )}
 
         {tab === "categories" && (
-          <CategoriesPanel token={token} onUnauthorized={handleUnauthorized} />
+          <CategoriesPanel
+            token={token}
+            onUnauthorized={handleUnauthorized}
+            onDirtyChange={setCategoriesDirty}
+          />
         )}
       </main>
     </div>

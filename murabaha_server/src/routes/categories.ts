@@ -10,7 +10,7 @@ import {
   buildDefaultTermSettings,
 } from '../services/categories'
 import { calculateCategoryInstallment } from '../services/calculator'
-import type { CategoryTermSetting } from '../types/category'
+import { getGuarantorsCount, type CategoryTermSetting } from '../types/category'
 
 const router = Router()
 
@@ -131,6 +131,10 @@ router.post('/calculate', async (req: Request, res: Response): Promise<void> => 
       period,
       markupPercent: term.markupPercent,
       minDownPaymentPercent: term.minDownPaymentPercent,
+      guarantorsCount: getGuarantorsCount(cost, {
+        guarantorFreeMax: category.guarantorFreeMax,
+        guarantorOneMax: category.guarantorOneMax,
+      }),
       ...result,
     })
   } catch (err) {
@@ -241,6 +245,8 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
           : undefined,
       amountMin: readAmountLimit(body.amountMin),
       amountMax: readAmountLimit(body.amountMax),
+      guarantorFreeMax: readAmountLimit(body.guarantorFreeMax),
+      guarantorOneMax: readAmountLimit(body.guarantorOneMax),
     })
     res.status(201).json(category)
   } catch (err) {
@@ -296,6 +302,8 @@ router.patch('/:id', async (req: Request, res: Response): Promise<void> => {
           : undefined,
       amountMin: readAmountLimit(body.amountMin),
       amountMax: readAmountLimit(body.amountMax),
+      guarantorFreeMax: readAmountLimit(body.guarantorFreeMax),
+      guarantorOneMax: readAmountLimit(body.guarantorOneMax),
     })
     if (!updated) {
       res.status(404).json({ error: 'Категория не найдена.' })
@@ -310,9 +318,8 @@ router.patch('/:id', async (req: Request, res: Response): Promise<void> => {
 })
 
 // ---------------------------------------------------------------------------
-// Admin: save settings table (boolean + 1..24 term rows)
+// Admin: save full category draft (meta + terms table)
 // PUT /api/categories/:id/settings
-// { includeFirstPaymentInMarkup, terms: [{ months, markupPercent, minDownPaymentPercent }] }
 // ---------------------------------------------------------------------------
 router.put('/:id/settings', async (req: Request, res: Response): Promise<void> => {
   if (!verifyToken(req)) {
@@ -326,14 +333,46 @@ router.put('/:id/settings', async (req: Request, res: Response): Promise<void> =
     res.status(400).json({ error: 'Передайте массив terms.' })
     return
   }
+  if (typeof body.name !== 'string') {
+    res.status(400).json({ error: 'Укажите name (string).' })
+    return
+  }
+  if (typeof body.isActive !== 'boolean') {
+    res.status(400).json({ error: 'Укажите isActive (boolean).' })
+    return
+  }
   if (typeof body.includeFirstPaymentInMarkup !== 'boolean') {
     res.status(400).json({ error: 'Укажите includeFirstPaymentInMarkup (boolean).' })
     return
   }
 
+  const amountMin = readAmountLimit(body.amountMin)
+  const amountMax = readAmountLimit(body.amountMax)
+  const guarantorFreeMax = readAmountLimit(body.guarantorFreeMax)
+  const guarantorOneMax = readAmountLimit(body.guarantorOneMax)
+  if (
+    amountMin === undefined ||
+    amountMax === undefined ||
+    guarantorFreeMax === undefined ||
+    guarantorOneMax === undefined ||
+    Number.isNaN(amountMin) ||
+    Number.isNaN(amountMax) ||
+    Number.isNaN(guarantorFreeMax) ||
+    Number.isNaN(guarantorOneMax)
+  ) {
+    res.status(400).json({ error: 'Укажите amountMin, amountMax, guarantorFreeMax и guarantorOneMax.' })
+    return
+  }
+
   try {
     const updated = await updateCategorySettings(req.params.id, {
+      name: body.name,
+      isActive: body.isActive,
       includeFirstPaymentInMarkup: body.includeFirstPaymentInMarkup,
+      amountMin,
+      amountMax,
+      guarantorFreeMax,
+      guarantorOneMax,
       terms,
     })
     if (!updated) {

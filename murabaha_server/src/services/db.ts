@@ -112,6 +112,8 @@ export async function initDb(): Promise<void> {
       include_first_payment_in_markup BOOLEAN NOT NULL DEFAULT TRUE,
       amount_min INTEGER NOT NULL DEFAULT 10000,
       amount_max INTEGER NOT NULL DEFAULT 300000,
+      guarantor_free_max INTEGER NOT NULL DEFAULT 0,
+      guarantor_one_max INTEGER NOT NULL DEFAULT 100000,
       created_at TIMESTAMPTZ NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL
     )
@@ -122,6 +124,12 @@ export async function initDb(): Promise<void> {
   `)
   await db.query(`
     ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS amount_max INTEGER NOT NULL DEFAULT 300000
+  `)
+  await db.query(`
+    ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS guarantor_free_max INTEGER NOT NULL DEFAULT 0
+  `)
+  await db.query(`
+    ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS guarantor_one_max INTEGER NOT NULL DEFAULT 100000
   `)
 
   await db.query(`

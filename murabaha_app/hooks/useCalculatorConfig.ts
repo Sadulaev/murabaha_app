@@ -2,7 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { apiUrl } from "@/lib/api";
-import { FALLBACK_CATEGORY, MAX_COST, MIN_COST, type CalculatorCategory, type CalculatorConfig } from "@/lib/calculator";
+import {
+  DEFAULT_GUARANTOR_FREE_MAX,
+  DEFAULT_GUARANTOR_ONE_MAX,
+  FALLBACK_CATEGORY,
+  MAX_COST,
+  MIN_COST,
+  type CalculatorCategory,
+  type CalculatorConfig,
+} from "@/lib/calculator";
 
 export type CalculatorConfigState = {
   categories: CalculatorCategory[];
@@ -17,6 +25,12 @@ function usableCategories(config: CalculatorConfig): CalculatorCategory[] {
       ...category,
       amountMin: Number.isFinite(category.amountMin) ? category.amountMin : MIN_COST,
       amountMax: Number.isFinite(category.amountMax) ? category.amountMax : MAX_COST,
+      guarantorFreeMax: Number.isFinite(category.guarantorFreeMax)
+        ? category.guarantorFreeMax
+        : DEFAULT_GUARANTOR_FREE_MAX,
+      guarantorOneMax: Number.isFinite(category.guarantorOneMax)
+        ? category.guarantorOneMax
+        : DEFAULT_GUARANTOR_ONE_MAX,
       terms: [...category.terms].sort((a, b) => a.months - b.months),
     }))
     .filter((category) => category.terms.length > 0 && category.amountMax > category.amountMin);

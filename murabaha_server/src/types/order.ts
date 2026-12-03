@@ -32,8 +32,8 @@ export interface OrderFilesInput {
   buyerPassportMain: UploadedFile
   buyerPassportResidence: UploadedFile
   buyerSelfie: UploadedFile
-  guarantor1PassportMain: UploadedFile
-  guarantor1PassportResidence: UploadedFile
+  guarantor1PassportMain?: UploadedFile
+  guarantor1PassportResidence?: UploadedFile
   guarantor2PassportMain?: UploadedFile
   guarantor2PassportResidence?: UploadedFile
   productPhoto?: UploadedFile

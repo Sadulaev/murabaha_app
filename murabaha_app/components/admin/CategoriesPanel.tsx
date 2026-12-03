@@ -6,6 +6,7 @@ import { MAX_TERM_MONTHS, calculateInstallment, getMinFirstPayment } from "@/lib
 import styles from "./CategoriesPanel.module.css";
 
 const GLOBAL_SCOPE = "global";
+const DISCARD_MESSAGE = "Есть несохранённые изменения. Они будут отменены. Продолжить?";
 
 type Partner = {
   id: string;
@@ -21,6 +22,8 @@ type Category = {
   includeFirstPaymentInMarkup: boolean;
   amountMin: number;
   amountMax: number;
+  guarantorFreeMax: number;
+  guarantorOneMax: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -44,6 +47,16 @@ type RowState = {
 };
 
 type BulkState = { from: string; to: string; markup: string; step: string; minDp: string };
+
+type DraftMeta = {
+  name: string;
+  isActive: boolean;
+  include: boolean;
+  amountMin: string;
+  amountMax: string;
+  guarantorFree: string;
+  guarantorOne: string;
+};
 
 class UnauthorizedError extends Error {}
 
@@ -108,10 +121,6 @@ function getRowState(row: DraftRow): RowState {
   return { markup, minDp, status };
 }
 
-function snapshot(rows: DraftRow[], include: boolean): string {
-  return JSON.stringify({ include, rows: rows.map((row) => [row.markup.trim(), row.minDp.trim()]) });
-}
-
 function formatMoney(value: number) {
   return `${value.toLocaleString("ru-RU")} ₽`;
 }
@@ -123,9 +132,35 @@ function formatLimit(value: number | null | undefined) {
 
 function parseLimit(raw: string): number | null {
   const digits = raw.replace(/\D/g, "");
+  if (!digits && raw.trim() === "0") return 0;
   if (!digits) return null;
   const value = Number(digits);
   return Number.isSafeInteger(value) ? value : null;
+}
+
+function metaFromCategory(category: Category): DraftMeta {
+  return {
+    name: category.name,
+    isActive: category.isActive,
+    include: category.includeFirstPaymentInMarkup,
+    amountMin: formatLimit(category.amountMin),
+    amountMax: formatLimit(category.amountMax),
+    guarantorFree: formatLimit(category.guarantorFreeMax),
+    guarantorOne: formatLimit(category.guarantorOneMax),
+  };
+}
+
+function snapshot(meta: DraftMeta, rows: DraftRow[]): string {
+  return JSON.stringify({
+    name: meta.name.trim(),
+    isActive: meta.isActive,
+    include: meta.include,
+    amountMin: meta.amountMin.replace(/\s/g, ""),
+    amountMax: meta.amountMax.replace(/\s/g, ""),
+    guarantorFree: meta.guarantorFree.replace(/\s/g, ""),
+    guarantorOne: meta.guarantorOne.replace(/\s/g, ""),
+    rows: rows.map((row) => [row.markup.trim(), row.minDp.trim()]),
+  });
 }
 
 function stripTerms(category: CategoryWithTerms | Category): Category {
@@ -138,6 +173,8 @@ function stripTerms(category: CategoryWithTerms | Category): Category {
     includeFirstPaymentInMarkup,
     amountMin,
     amountMax,
+    guarantorFreeMax,
+    guarantorOneMax,
     createdAt,
     updatedAt,
   } = category;
@@ -148,6 +185,8 @@ function stripTerms(category: CategoryWithTerms | Category): Category {
     sortOrder,
     isActive,
     includeFirstPaymentInMarkup,
+    guarantorFreeMax,
+    guarantorOneMax,
     amountMin,
     amountMax,
     createdAt,
@@ -161,7 +200,13 @@ const STATUS_LABEL: Record<RowState["status"], string> = {
   error: "Заполните обе ячейки",
 };
 
-export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUnauthorized: () => void }) {
+type CategoriesPanelProps = {
+  token: string;
+  onUnauthorized: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+};
+
+export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: CategoriesPanelProps) {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [scope, setScope] = useState<string>(GLOBAL_SCOPE);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -171,11 +216,29 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [draftRows, setDraftRows] = useState<DraftRow[]>(emptyRows);
-  const [draftInclude, setDraftInclude] = useState(true);
-  const [baseline, setBaseline] = useState(() => snapshot(emptyRows(), true));
-  const [nameDraft, setNameDraft] = useState("");
-  const [limitMin, setLimitMin] = useState("");
-  const [limitMax, setLimitMax] = useState("");
+  const [draftMeta, setDraftMeta] = useState<DraftMeta>({
+    name: "",
+    isActive: true,
+    include: true,
+    amountMin: "",
+    amountMax: "",
+    guarantorFree: "",
+    guarantorOne: "",
+  });
+  const [baseline, setBaseline] = useState(() =>
+    snapshot(
+      {
+        name: "",
+        isActive: true,
+        include: true,
+        amountMin: "",
+        amountMax: "",
+        guarantorFree: "",
+        guarantorOne: "",
+      },
+      emptyRows(),
+    ),
+  );
 
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -185,10 +248,9 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
   const [bulk, setBulk] = useState<BulkState>({ from: "3", to: String(MAX_TERM_MONTHS), markup: "", step: "", minDp: "" });
 
   const tableRef = useRef<HTMLTableElement>(null);
-  const limitsRef = useRef<HTMLDivElement>(null);
   const detailRequestRef = useRef(0);
 
-  const dirty = detail !== null && snapshot(draftRows, draftInclude) !== baseline;
+  const dirty = detail !== null && snapshot(draftMeta, draftRows) !== baseline;
   const rowStates = draftRows.map(getRowState);
   const errorCount = rowStates.filter((row) => row.status === "error").length;
   const enabledCount = rowStates.filter((row) => row.status === "on").length;
@@ -204,16 +266,19 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
 
   const applyDetail = (next: CategoryWithTerms) => {
     const rows = rowsFromTerms(next.terms);
+    const meta = metaFromCategory(next);
     setDetail(next);
     setDraftRows(rows);
-    setDraftInclude(next.includeFirstPaymentInMarkup);
-    setBaseline(snapshot(rows, next.includeFirstPaymentInMarkup));
-    setNameDraft(next.name);
-    setLimitMin(formatLimit(next.amountMin));
-    setLimitMax(formatLimit(next.amountMax));
+    setDraftMeta(meta);
+    setBaseline(snapshot(meta, rows));
   };
 
-  const confirmDiscard = () => !dirty || confirm("Есть несохранённые изменения в таблице. Отменить их?");
+  const confirmDiscard = () => !dirty || confirm(DISCARD_MESSAGE);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     request<Partner[]>(token, "/api/admin/partners")
@@ -264,7 +329,10 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
 
   useEffect(() => {
     if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = DISCARD_MESSAGE;
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
@@ -295,89 +363,12 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
       setCategories((prev) => [...prev, stripTerms(created)]);
       setNewName("");
       setSelectedId(created.id);
-      setNotice("Категория создана. Заполните таблицу или нажмите «Заполнить шаблоном».");
+      setNotice("Категория создана. Заполните настройки и нажмите «Сохранить».");
     } catch (err) {
       handleError(err, "Не удалось создать категорию.");
     } finally {
       setBusy(null);
     }
-  };
-
-  const patchCategory = async (
-    patch: Partial<Pick<Category, "name" | "isActive" | "amountMin" | "amountMax">>,
-  ) => {
-    if (!detail) return;
-    setError(null);
-    try {
-      const updated = await request<Category>(token, `/api/categories/${detail.id}`, { method: "PATCH", body: patch });
-      const limitsInPatch = patch.amountMin !== undefined || patch.amountMax !== undefined;
-      setCategories((prev) =>
-        prev.map((item) =>
-          item.id === updated.id
-            ? limitsInPatch
-              ? updated
-              : { ...updated, amountMin: item.amountMin, amountMax: item.amountMax }
-            : item,
-        ),
-      );
-      setDetail((prev) =>
-        prev && prev.id === updated.id
-          ? {
-              ...prev,
-              ...updated,
-              terms: prev.terms,
-              amountMin: limitsInPatch ? updated.amountMin : prev.amountMin,
-              amountMax: limitsInPatch ? updated.amountMax : prev.amountMax,
-            }
-          : prev,
-      );
-      setNameDraft(updated.name);
-      if (patch.amountMin !== undefined || patch.amountMax !== undefined) {
-        setLimitMin(formatLimit(updated.amountMin));
-        setLimitMax(formatLimit(updated.amountMax));
-      }
-    } catch (err) {
-      setNameDraft(detail.name);
-      if (patch.amountMin !== undefined || patch.amountMax !== undefined) {
-        setLimitMin(formatLimit(detail.amountMin));
-        setLimitMax(formatLimit(detail.amountMax));
-      }
-      handleError(err, "Не удалось обновить категорию.");
-    }
-  };
-
-  const handleLimitsSave = () => {
-    if (!detail) return;
-    const amountMin = parseLimit(limitMin);
-    const amountMax = parseLimit(limitMax);
-    if (amountMin === null || amountMax === null || amountMin < 0 || amountMax <= amountMin || amountMax > 100_000_000) {
-      setLimitMin(formatLimit(detail.amountMin));
-      setLimitMax(formatLimit(detail.amountMax));
-      setError("Лимит суммы: «от» и «до» — целые числа, «от» меньше «до».");
-      return;
-    }
-    if (amountMin === detail.amountMin && amountMax === detail.amountMax) {
-      setLimitMin(formatLimit(amountMin));
-      setLimitMax(formatLimit(amountMax));
-      return;
-    }
-    void patchCategory({ amountMin, amountMax });
-  };
-
-  const handleLimitsBlur = (event: React.FocusEvent<HTMLInputElement>) => {
-    const next = event.relatedTarget;
-    if (next instanceof Node && limitsRef.current?.contains(next)) return;
-    handleLimitsSave();
-  };
-
-  const handleRename = () => {
-    const name = nameDraft.trim();
-    if (!detail || name === detail.name) return;
-    if (!name) {
-      setNameDraft(detail.name);
-      return;
-    }
-    void patchCategory({ name });
   };
 
   const handleDelete = async () => {
@@ -410,7 +401,7 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
         "/api/categories/defaults/terms",
       );
       setDraftRows(rowsFromTerms(template.terms));
-      setDraftInclude(template.includeFirstPaymentInMarkup);
+      setDraftMeta((prev) => ({ ...prev, include: template.includeFirstPaymentInMarkup }));
       setNotice("Шаблон подставлен. Проверьте значения и нажмите «Сохранить».");
     } catch (err) {
       handleError(err, "Не удалось загрузить шаблон.");
@@ -510,10 +501,39 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
   const handleReset = () => {
     if (detail) applyDetail(detail);
     setNotice(null);
+    setError(null);
   };
 
   const handleSave = async () => {
     if (!detail || errorCount > 0) return;
+
+    const name = draftMeta.name.trim();
+    if (!name) {
+      setError("Укажите название категории.");
+      return;
+    }
+
+    const amountMin = parseLimit(draftMeta.amountMin);
+    const amountMax = parseLimit(draftMeta.amountMax);
+    if (amountMin === null || amountMax === null || amountMin < 0 || amountMax <= amountMin || amountMax > 100_000_000) {
+      setError("Лимит суммы: «от» и «до» — целые числа, «от» меньше «до».");
+      return;
+    }
+
+    const guarantorFreeMax = parseLimit(draftMeta.guarantorFree);
+    const guarantorOneMax = parseLimit(draftMeta.guarantorOne);
+    if (
+      guarantorFreeMax === null ||
+      guarantorOneMax === null ||
+      guarantorFreeMax < 0 ||
+      guarantorOneMax < 0 ||
+      guarantorFreeMax > guarantorOneMax ||
+      guarantorOneMax > 100_000_000
+    ) {
+      setError("Пороги поручителей: целые числа, «без» ≤ «один», оба ≥ 0.");
+      return;
+    }
+
     setBusy("save");
     setError(null);
     setNotice(null);
@@ -525,7 +545,16 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
       }));
       const saved = await request<CategoryWithTerms>(token, `/api/categories/${detail.id}/settings`, {
         method: "PUT",
-        body: { includeFirstPaymentInMarkup: draftInclude, terms },
+        body: {
+          name,
+          isActive: draftMeta.isActive,
+          includeFirstPaymentInMarkup: draftMeta.include,
+          amountMin,
+          amountMax,
+          guarantorFreeMax,
+          guarantorOneMax,
+          terms,
+        },
       });
       applyDetail(saved);
       setCategories((prev) => prev.map((item) => (item.id === saved.id ? stripTerms(saved) : item)));
@@ -539,6 +568,11 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
 
   const scopeName =
     scope === GLOBAL_SCOPE ? "Общий режим" : partners.find((partner) => partner.id === scope)?.name ?? "Партнёр";
+
+  const formatMoneyInput = (raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    return digits ? Number(digits).toLocaleString("ru-RU") : "";
+  };
 
   return (
     <div className={styles.panel}>
@@ -576,17 +610,22 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
               <p className={styles.listEmpty}>У «{scopeName}» пока нет категорий.</p>
             )}
             {!listLoading &&
-              categories.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelect(item.id)}
-                  className={item.id === selectedId ? `${styles.listItem} ${styles.listItemActive}` : styles.listItem}
-                >
-                  <span className={styles.listItemName}>{item.name}</span>
-                  {!item.isActive && <span className={styles.offBadge}>выкл</span>}
-                </button>
-              ))}
+              categories.map((item) => {
+                const isSelected = item.id === selectedId;
+                const listName = isSelected ? draftMeta.name || item.name : item.name;
+                const listActive = isSelected ? draftMeta.isActive : item.isActive;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelect(item.id)}
+                    className={isSelected ? `${styles.listItem} ${styles.listItemActive}` : styles.listItem}
+                  >
+                    <span className={styles.listItemName}>{listName}</span>
+                    {!listActive && <span className={styles.offBadge}>выкл</span>}
+                  </button>
+                );
+              })}
           </div>
           <form className={styles.createForm} onSubmit={(event) => void handleCreate(event)}>
             <input
@@ -616,16 +655,14 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
                 <div className={styles.editorHeader}>
                   <input
                     className={styles.nameInput}
-                    value={nameDraft}
+                    value={draftMeta.name}
                     maxLength={120}
                     aria-label="Название категории"
-                    title="Нажмите, чтобы переименовать"
-                    onChange={(event) => setNameDraft(event.target.value)}
-                    onBlur={handleRename}
+                    title="Название категории"
+                    onChange={(event) => setDraftMeta((prev) => ({ ...prev, name: event.target.value }))}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur();
                       if (event.key === "Escape") {
-                        setNameDraft(detail.name);
+                        setDraftMeta((prev) => ({ ...prev, name: detail.name }));
                         event.currentTarget.blur();
                       }
                     }}
@@ -638,45 +675,44 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
                 <label className={styles.toggleRow}>
                   <input
                     type="checkbox"
-                    checked={detail.isActive}
-                    onChange={(event) => void patchCategory({ isActive: event.target.checked })}
+                    checked={draftMeta.isActive}
+                    onChange={(event) => setDraftMeta((prev) => ({ ...prev, isActive: event.target.checked }))}
                   />
                   <span className={styles.switch} />
                   <span className={styles.toggleText}>
                     Показывать в калькуляторе
-                    <small>Сохраняется сразу. Выключенная категория скрыта от клиентов, настройки остаются.</small>
+                    <small>Выключенная категория скрыта от клиентов, настройки остаются. Сохраняется кнопкой ниже.</small>
                   </span>
                 </label>
 
                 <label className={styles.toggleRow}>
-                  <input type="checkbox" checked={draftInclude} onChange={(event) => setDraftInclude(event.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={draftMeta.include}
+                    onChange={(event) => setDraftMeta((prev) => ({ ...prev, include: event.target.checked }))}
+                  />
                   <span className={styles.switch} />
                   <span className={styles.toggleText}>
                     Включать первый взнос в наценку
                     <small>
-                      {draftInclude
+                      {draftMeta.include
                         ? "Сейчас: наценка начисляется на полную стоимость товара."
                         : "Сейчас: наценка начисляется только на остаток после первого взноса."}
                     </small>
                   </span>
                 </label>
 
-                <div className={styles.bulk} ref={limitsRef}>
+                <div className={styles.bulk}>
                   <span>Сумма товара от</span>
                   <input
                     className={styles.bulkInput}
                     style={{ width: "8rem" }}
                     inputMode="numeric"
                     aria-label="Минимальная сумма товара"
-                    value={limitMin}
-                    onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, "");
-                      setLimitMin(digits ? Number(digits).toLocaleString("ru-RU") : "");
-                    }}
-                    onBlur={handleLimitsBlur}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur();
-                    }}
+                    value={draftMeta.amountMin}
+                    onChange={(event) =>
+                      setDraftMeta((prev) => ({ ...prev, amountMin: formatMoneyInput(event.target.value) }))
+                    }
                   />
                   <span>до</span>
                   <input
@@ -684,15 +720,10 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
                     style={{ width: "8rem" }}
                     inputMode="numeric"
                     aria-label="Максимальная сумма товара"
-                    value={limitMax}
-                    onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, "");
-                      setLimitMax(digits ? Number(digits).toLocaleString("ru-RU") : "");
-                    }}
-                    onBlur={handleLimitsBlur}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur();
-                    }}
+                    value={draftMeta.amountMax}
+                    onChange={(event) =>
+                      setDraftMeta((prev) => ({ ...prev, amountMax: formatMoneyInput(event.target.value) }))
+                    }
                   />
                   <span>₽</span>
                 </div>
@@ -701,7 +732,37 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
                   лендинга. Калькулятор не даёт выбрать сумму вне границ.
                 </p>
 
-                {detail.isActive && enabledCount === 0 && (
+                <div className={styles.bulk}>
+                  <span>Поручители: до</span>
+                  <input
+                    className={styles.bulkInput}
+                    style={{ width: "8rem" }}
+                    inputMode="numeric"
+                    aria-label="Сумма без поручителей"
+                    value={draftMeta.guarantorFree}
+                    onChange={(event) =>
+                      setDraftMeta((prev) => ({ ...prev, guarantorFree: formatMoneyInput(event.target.value) }))
+                    }
+                  />
+                  <span>₽ — без, до</span>
+                  <input
+                    className={styles.bulkInput}
+                    style={{ width: "8rem" }}
+                    inputMode="numeric"
+                    aria-label="Сумма с одним поручителем"
+                    value={draftMeta.guarantorOne}
+                    onChange={(event) =>
+                      setDraftMeta((prev) => ({ ...prev, guarantorOne: formatMoneyInput(event.target.value) }))
+                    }
+                  />
+                  <span>₽ — один, выше — два</span>
+                </div>
+                <p className={styles.hint}>
+                  Пример: до 20 000 — без поручителей, до 50 000 — один, выше — два. Все изменения сохраняются кнопкой
+                  «Сохранить».
+                </p>
+
+                {draftMeta.isActive && enabledCount === 0 && (
                   <p className={styles.error}>Категория не появится в калькуляторе: нет ни одного заполненного срока.</p>
                 )}
               </div>
@@ -814,7 +875,7 @@ export function CategoriesPanel({ token, onUnauthorized }: { token: string; onUn
                           firstPayment,
                           period: months,
                           markupPercent: state.markup.value ?? 0,
-                          includeFirstPaymentInMarkup: draftInclude,
+                          includeFirstPaymentInMarkup: draftMeta.include,
                         });
                         example = { monthly: monthlyPayment, firstPayment };
                       }

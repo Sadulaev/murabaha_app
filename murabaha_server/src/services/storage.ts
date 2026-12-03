@@ -95,8 +95,12 @@ export async function saveOrder(input: OrderInput, files: OrderFilesInput): Prom
     buyerPassportMainPath: savePhoto(files.buyerPassportMain, orderDir, 'buyer_passport_main'),
     buyerPassportResidencePath: savePhoto(files.buyerPassportResidence, orderDir, 'buyer_passport_residence'),
     buyerSelfiePath: savePhoto(files.buyerSelfie, orderDir, 'buyer_selfie'),
-    guarantor1PassportMainPath: savePhoto(files.guarantor1PassportMain, orderDir, 'guarantor1_passport_main'),
-    guarantor1PassportResidencePath: savePhoto(files.guarantor1PassportResidence, orderDir, 'guarantor1_passport_residence'),
+    guarantor1PassportMainPath: files.guarantor1PassportMain
+      ? savePhoto(files.guarantor1PassportMain, orderDir, 'guarantor1_passport_main')
+      : '',
+    guarantor1PassportResidencePath: files.guarantor1PassportResidence
+      ? savePhoto(files.guarantor1PassportResidence, orderDir, 'guarantor1_passport_residence')
+      : '',
 
     ...(files.guarantor2PassportMain && {
       guarantor2PassportMainPath: savePhoto(files.guarantor2PassportMain, orderDir, 'guarantor2_passport_main'),

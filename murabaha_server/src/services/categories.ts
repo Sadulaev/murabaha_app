@@ -9,7 +9,14 @@ import type {
   PublicCalculatorConfig,
   PublicCategoryConfig,
 } from '../types/category'
-import { DEFAULT_AMOUNT_MAX, DEFAULT_AMOUNT_MIN, MAX_AMOUNT_LIMIT, MAX_TERM_MONTHS } from '../types/category'
+import {
+  DEFAULT_AMOUNT_MAX,
+  DEFAULT_AMOUNT_MIN,
+  DEFAULT_GUARANTOR_FREE_MAX,
+  DEFAULT_GUARANTOR_ONE_MAX,
+  MAX_AMOUNT_LIMIT,
+  MAX_TERM_MONTHS,
+} from '../types/category'
 import { getDb } from './db'
 import { getPartnerById } from './partners'
 
@@ -27,6 +34,8 @@ function mapRowToCategory(row: Record<string, unknown>): ProductCategory {
     includeFirstPaymentInMarkup: Boolean(row.include_first_payment_in_markup),
     amountMin: Number(row.amount_min ?? DEFAULT_AMOUNT_MIN),
     amountMax: Number(row.amount_max ?? DEFAULT_AMOUNT_MAX),
+    guarantorFreeMax: Number(row.guarantor_free_max ?? DEFAULT_GUARANTOR_FREE_MAX),
+    guarantorOneMax: Number(row.guarantor_one_max ?? DEFAULT_GUARANTOR_ONE_MAX),
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
   }
@@ -79,6 +88,21 @@ export function assertAmountLimits(amountMin: number, amountMax: number): void {
   }
 }
 
+export function assertGuarantorThresholds(guarantorFreeMax: number, guarantorOneMax: number): void {
+  if (!Number.isInteger(guarantorFreeMax) || !Number.isInteger(guarantorOneMax)) {
+    throw Object.assign(new Error('Пороги поручителей должны быть целыми числами.'), { statusCode: 400 })
+  }
+  if (guarantorFreeMax < 0 || guarantorOneMax < 0 || guarantorOneMax > MAX_AMOUNT_LIMIT) {
+    throw Object.assign(new Error('Пороги поручителей вне допустимого диапазона.'), { statusCode: 400 })
+  }
+  if (guarantorFreeMax > guarantorOneMax) {
+    throw Object.assign(
+      new Error('Порог «без поручителей» не может быть больше порога «один поручитель».'),
+      { statusCode: 400 },
+    )
+  }
+}
+
 function resolveAmountLimits(
   amountMin: number | undefined,
   amountMax: number | undefined,
@@ -89,6 +113,18 @@ function resolveAmountLimits(
   const max = amountMax ?? fallbackMax
   assertAmountLimits(min, max)
   return { amountMin: min, amountMax: max }
+}
+
+function resolveGuarantorThresholds(
+  guarantorFreeMax: number | undefined,
+  guarantorOneMax: number | undefined,
+  fallbackFree = DEFAULT_GUARANTOR_FREE_MAX,
+  fallbackOne = DEFAULT_GUARANTOR_ONE_MAX,
+): { guarantorFreeMax: number; guarantorOneMax: number } {
+  const freeMax = guarantorFreeMax ?? fallbackFree
+  const oneMax = guarantorOneMax ?? fallbackOne
+  assertGuarantorThresholds(freeMax, oneMax)
+  return { guarantorFreeMax: freeMax, guarantorOneMax: oneMax }
 }
 
 function emptyTermGrid(): CategoryTermSetting[] {
@@ -151,14 +187,16 @@ export async function seedDefaultGlobalCategoryIfNeeded(): Promise<void> {
     includeFirstPaymentInMarkup: true,
     amountMin: DEFAULT_AMOUNT_MIN,
     amountMax: DEFAULT_AMOUNT_MAX,
+    guarantorFreeMax: DEFAULT_GUARANTOR_FREE_MAX,
+    guarantorOneMax: DEFAULT_GUARANTOR_ONE_MAX,
     createdAt: now,
     updatedAt: now,
   }
 
   await db.query(
     `INSERT INTO product_categories
-      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, guarantor_free_max, guarantor_one_max, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       category.id,
       null,
@@ -168,6 +206,8 @@ export async function seedDefaultGlobalCategoryIfNeeded(): Promise<void> {
       category.includeFirstPaymentInMarkup,
       category.amountMin,
       category.amountMax,
+      category.guarantorFreeMax,
+      category.guarantorOneMax,
       category.createdAt,
       category.updatedAt,
     ],
@@ -235,6 +275,7 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
       : 0
 
   const amounts = resolveAmountLimits(input.amountMin, input.amountMax)
+  const guarantors = resolveGuarantorThresholds(input.guarantorFreeMax, input.guarantorOneMax)
 
   const category: ProductCategory = {
     id: generateId(),
@@ -245,14 +286,16 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
     includeFirstPaymentInMarkup: input.includeFirstPaymentInMarkup !== false,
     amountMin: amounts.amountMin,
     amountMax: amounts.amountMax,
+    guarantorFreeMax: guarantors.guarantorFreeMax,
+    guarantorOneMax: guarantors.guarantorOneMax,
     createdAt: now,
     updatedAt: now,
   }
 
   await db.query(
     `INSERT INTO product_categories
-      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, guarantor_free_max, guarantor_one_max, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       category.id,
       category.partnerId,
@@ -262,6 +305,8 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
       category.includeFirstPaymentInMarkup,
       category.amountMin,
       category.amountMax,
+      category.guarantorFreeMax,
+      category.guarantorOneMax,
       category.createdAt,
       category.updatedAt,
     ],
@@ -336,6 +381,23 @@ export async function updateCategory(
     )
   }
 
+  if (input.guarantorFreeMax !== undefined || input.guarantorOneMax !== undefined) {
+    const guarantors = resolveGuarantorThresholds(
+      input.guarantorFreeMax,
+      input.guarantorOneMax,
+      existing.guarantorFreeMax,
+      existing.guarantorOneMax,
+    )
+    await db.query(
+      `UPDATE product_categories
+       SET guarantor_free_max = $2,
+           guarantor_one_max = $3,
+           updated_at = $4
+       WHERE id = $1`,
+      [id, guarantors.guarantorFreeMax, guarantors.guarantorOneMax, updatedAt],
+    )
+  }
+
   return getCategoryById(id)
 }
 
@@ -396,11 +458,24 @@ export async function updateCategorySettings(
   const existing = await getCategoryById(id)
   if (!existing) return null
 
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (!name) {
+    throw Object.assign(new Error('Укажите название категории.'), { statusCode: 400 })
+  }
+  if (name.length > 120) {
+    throw Object.assign(new Error('Название категории слишком длинное.'), { statusCode: 400 })
+  }
+  if (typeof input.isActive !== 'boolean') {
+    throw Object.assign(new Error('Укажите isActive (boolean).'), { statusCode: 400 })
+  }
   if (typeof input.includeFirstPaymentInMarkup !== 'boolean') {
     throw Object.assign(new Error('Укажите includeFirstPaymentInMarkup (boolean).'), {
       statusCode: 400,
     })
   }
+
+  const amounts = resolveAmountLimits(input.amountMin, input.amountMax)
+  const guarantors = resolveGuarantorThresholds(input.guarantorFreeMax, input.guarantorOneMax)
 
   const validationError = validateTermsPayload(input.terms)
   if (validationError) {
@@ -426,10 +501,26 @@ export async function updateCategorySettings(
 
   await db.query(
     `UPDATE product_categories
-     SET include_first_payment_in_markup = $2,
-         updated_at = $3
+     SET name = $2,
+         is_active = $3,
+         include_first_payment_in_markup = $4,
+         amount_min = $5,
+         amount_max = $6,
+         guarantor_free_max = $7,
+         guarantor_one_max = $8,
+         updated_at = $9
      WHERE id = $1`,
-    [id, input.includeFirstPaymentInMarkup, updatedAt],
+    [
+      id,
+      name,
+      input.isActive,
+      input.includeFirstPaymentInMarkup,
+      amounts.amountMin,
+      amounts.amountMax,
+      guarantors.guarantorFreeMax,
+      guarantors.guarantorOneMax,
+      updatedAt,
+    ],
   )
 
   await insertTerms(id, normalized)
@@ -470,6 +561,8 @@ function toPublicCategory(category: ProductCategoryWithTerms): PublicCategoryCon
     includeFirstPaymentInMarkup: category.includeFirstPaymentInMarkup,
     amountMin: category.amountMin,
     amountMax: category.amountMax,
+    guarantorFreeMax: category.guarantorFreeMax,
+    guarantorOneMax: category.guarantorOneMax,
     terms,
   }
 }

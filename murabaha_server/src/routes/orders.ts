@@ -4,6 +4,7 @@ import type { OrderFilesInput, OrderInput, UploadedFile } from '../types/order'
 import { saveOrder, getOrders } from '../services/storage'
 import { getPartnerById } from '../services/partners'
 import { getCategoryById } from '../services/categories'
+import { getGuarantorsCount } from '../types/category'
 import { notifyNewOrder } from '../services/telegram'
 
 const router = Router()
@@ -118,11 +119,15 @@ function validateOrderFiles(files: Record<string, UploadedFile[] | undefined>, g
   const guarantor2PassportResidence = files.guarantor2PassportResidence?.[0]
   const productPhoto = files.productPhoto?.[0]
 
-  if (!buyerPassportMain || !buyerPassportResidence || !buyerSelfie || !guarantor1PassportMain || !guarantor1PassportResidence || !productPhoto) {
+  if (!buyerPassportMain || !buyerPassportResidence || !buyerSelfie || !productPhoto) {
     return { error: 'Missing required photos' }
   }
 
-  if (guarantorsCount === 2 && (!guarantor2PassportMain || !guarantor2PassportResidence)) {
+  if (guarantorsCount >= 1 && (!guarantor1PassportMain || !guarantor1PassportResidence)) {
+    return { error: 'First guarantor photos are required for this amount' }
+  }
+
+  if (guarantorsCount >= 2 && (!guarantor2PassportMain || !guarantor2PassportResidence)) {
     return { error: 'Second guarantor photos are required for this amount' }
   }
 
@@ -155,16 +160,6 @@ router.post('/', uploadFields, async (req: Request, res: Response): Promise<void
   )
   console.log('[orders] Received files:', fileKeys.join(', ') || 'none')
 
-  const validatedFiles = validateOrderFiles(
-    requestWithFiles.files ?? {},
-    normalized.guarantorsCount,
-  )
-  if ('error' in validatedFiles) {
-    console.warn('[orders] Validation failed (files):', validatedFiles.error)
-    res.status(400).json({ error: validatedFiles.error })
-    return
-  }
-
   let order
   try {
     // Prefer canonical partner name from DB when partnerId is known
@@ -180,9 +175,23 @@ router.post('/', uploadFields, async (req: Request, res: Response): Promise<void
       const category = await getCategoryById(normalized.categoryId)
       if (category) {
         normalized.categoryName = category.name
+        normalized.guarantorsCount = getGuarantorsCount(normalized.cost, {
+          guarantorFreeMax: category.guarantorFreeMax,
+          guarantorOneMax: category.guarantorOneMax,
+        })
       } else {
         normalized.categoryId = undefined
       }
+    }
+
+    const validatedFiles = validateOrderFiles(
+      requestWithFiles.files ?? {},
+      normalized.guarantorsCount,
+    )
+    if ('error' in validatedFiles) {
+      console.warn('[orders] Validation failed (files):', validatedFiles.error)
+      res.status(400).json({ error: validatedFiles.error })
+      return
     }
 
     order = await saveOrder(normalized, validatedFiles)

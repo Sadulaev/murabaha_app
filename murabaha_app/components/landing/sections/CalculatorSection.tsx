@@ -79,7 +79,10 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
     [category.includeFirstPaymentInMarkup, cost, firstPayment, period, term.markupPercent],
   );
 
-  const guarantorsCount = getGuarantorsCount(cost);
+  const guarantorsCount = getGuarantorsCount(cost, {
+    guarantorFreeMax: category.guarantorFreeMax,
+    guarantorOneMax: category.guarantorOneMax,
+  });
 
   useEffect(() => {
     setCost((current) => clamp(current, amountMin, amountMax));
