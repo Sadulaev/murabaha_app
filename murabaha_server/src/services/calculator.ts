@@ -7,6 +7,57 @@ export function roundToLowerHundred(value: number): number {
   return Math.floor(value / 100) * 100
 }
 
+export function roundDownTo50(value: number): number {
+  return Math.floor(value / 50) * 50
+}
+
+export function roundUpTo50(value: number): number {
+  return Math.ceil(value / 50) * 50
+}
+
+export interface ClothingInstallmentResult {
+  ok: true
+  /** What the installment company pays the partner: cash price minus the term discount, floored to 50 ₽. */
+  companyCost: number
+  discountPercent: number
+  monthlyPayment: number
+  summaryPayment: number
+}
+
+/**
+ * Partner clothing mode. The client pays the cash price (no markup); the down payment
+ * only reduces what is left to split into months.
+ */
+export function calculateClothingInstallment(input: {
+  cashPrice: number
+  firstPayment: number
+  period: number
+  discountPercent: number
+}): ClothingInstallmentResult | CategoryInstallmentError {
+  const { cashPrice, firstPayment, period, discountPercent } = input
+  if (!Number.isFinite(cashPrice) || cashPrice <= 0) {
+    return { ok: false, error: 'Некорректная стоимость.' }
+  }
+  if (!Number.isFinite(period) || period <= 0) {
+    return { ok: false, error: 'Некорректный срок.' }
+  }
+  if (!Number.isFinite(firstPayment) || firstPayment < 0) {
+    return { ok: false, error: 'Некорректный первый взнос.' }
+  }
+  if (firstPayment >= cashPrice) {
+    return { ok: false, error: 'Первый взнос должен быть меньше стоимости.' }
+  }
+
+  const monthlyPayment = roundUpTo50((cashPrice - firstPayment) / period)
+  return {
+    ok: true,
+    companyCost: roundDownTo50(cashPrice * (1 - discountPercent / 100)),
+    discountPercent,
+    monthlyPayment,
+    summaryPayment: firstPayment + monthlyPayment * period,
+  }
+}
+
 export interface CategoryInstallmentInput {
   cost: number
   firstPayment: number

@@ -37,6 +37,39 @@ export function getGuarantorsCount(
   return 2
 }
 
+/**
+ * `standard` — markup table by term.
+ * `clothing` — partner-only: client pays the cash price split into 3 or 6 months,
+ * the installment company buys the item at a discount from the partner.
+ */
+export type CategoryCalcMode = 'standard' | 'clothing'
+
+export const CALC_MODES: readonly CategoryCalcMode[] = ['standard', 'clothing']
+
+/** Clothing mode periods; the partner discount for each is stored per category. */
+export const CLOTHING_MONTHS = [3, 6] as const
+export const DEFAULT_CLOTHING_DISCOUNT_3 = 13
+export const DEFAULT_CLOTHING_DISCOUNT_6 = 20
+
+export interface ClothingDiscounts {
+  /** Percent off the cash price the installment company pays for a 3-month plan. */
+  clothingDiscount3: number
+  /** Same for a 6-month plan. */
+  clothingDiscount6: number
+}
+
+export function getClothingDiscount(discounts: ClothingDiscounts, months: number): number | null {
+  if (months === 3) return discounts.clothingDiscount3
+  if (months === 6) return discounts.clothingDiscount6
+  return null
+}
+
+export function parseCalcMode(value: unknown): CategoryCalcMode | undefined {
+  return typeof value === 'string' && (CALC_MODES as readonly string[]).includes(value)
+    ? (value as CategoryCalcMode)
+    : undefined
+}
+
 export interface CategoryTermSetting {
   /** Installment length in months (1..MAX_TERM_MONTHS). */
   months: number
@@ -52,7 +85,7 @@ export interface CategoryTermSetting {
   minDownPaymentPercent: number | null
 }
 
-export interface ProductCategory {
+export interface ProductCategory extends ClothingDiscounts {
   id: string
   /** `null` = global (non-partner) catalog. */
   partnerId: string | null
@@ -72,6 +105,7 @@ export interface ProductCategory {
   guarantorFreeMax: number
   /** Inclusive: freeMax < cost ≤ this → 1 guarantor; above → 2. */
   guarantorOneMax: number
+  calcMode: CategoryCalcMode
   createdAt: string
   updatedAt: string
 }
@@ -90,6 +124,7 @@ export interface ProductCategoryInput {
   amountMax?: number
   guarantorFreeMax?: number
   guarantorOneMax?: number
+  calcMode?: CategoryCalcMode
 }
 
 export interface ProductCategoryUpdateInput {
@@ -111,11 +146,16 @@ export interface CategorySettingsUpdateInput {
   amountMax: number
   guarantorFreeMax: number
   guarantorOneMax: number
+  /** Omitted = keep the stored mode. */
+  calcMode?: CategoryCalcMode
+  /** Omitted = keep the stored value. */
+  clothingDiscount3?: number
+  clothingDiscount6?: number
   terms: CategoryTermSetting[]
 }
 
 /** Public calculator payload for one category (enabled terms only). */
-export interface PublicCategoryConfig {
+export interface PublicCategoryConfig extends ClothingDiscounts {
   id: string
   name: string
   includeFirstPaymentInMarkup: boolean
@@ -123,6 +163,7 @@ export interface PublicCategoryConfig {
   amountMax: number
   guarantorFreeMax: number
   guarantorOneMax: number
+  calcMode: CategoryCalcMode
   terms: Array<{
     months: number
     markupPercent: number

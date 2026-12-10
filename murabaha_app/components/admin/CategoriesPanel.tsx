@@ -24,9 +24,14 @@ type Category = {
   amountMax: number;
   guarantorFreeMax: number;
   guarantorOneMax: number;
+  calcMode: CalcMode;
+  clothingDiscount3: number;
+  clothingDiscount6: number;
   createdAt: string;
   updatedAt: string;
 };
+
+type CalcMode = "standard" | "clothing";
 
 type TermSetting = {
   months: number;
@@ -56,6 +61,9 @@ type DraftMeta = {
   amountMax: string;
   guarantorFree: string;
   guarantorOne: string;
+  calcMode: CalcMode;
+  discount3: string;
+  discount6: string;
 };
 
 class UnauthorizedError extends Error {}
@@ -147,6 +155,9 @@ function metaFromCategory(category: Category): DraftMeta {
     amountMax: formatLimit(category.amountMax),
     guarantorFree: formatLimit(category.guarantorFreeMax),
     guarantorOne: formatLimit(category.guarantorOneMax),
+    calcMode: category.calcMode === "clothing" ? "clothing" : "standard",
+    discount3: formatCell(category.clothingDiscount3 ?? 13),
+    discount6: formatCell(category.clothingDiscount6 ?? 20),
   };
 }
 
@@ -159,6 +170,9 @@ function snapshot(meta: DraftMeta, rows: DraftRow[]): string {
     amountMax: meta.amountMax.replace(/\s/g, ""),
     guarantorFree: meta.guarantorFree.replace(/\s/g, ""),
     guarantorOne: meta.guarantorOne.replace(/\s/g, ""),
+    calcMode: meta.calcMode,
+    discount3: meta.discount3.trim(),
+    discount6: meta.discount6.trim(),
     rows: rows.map((row) => [row.markup.trim(), row.minDp.trim()]),
   });
 }
@@ -175,6 +189,9 @@ function stripTerms(category: CategoryWithTerms | Category): Category {
     amountMax,
     guarantorFreeMax,
     guarantorOneMax,
+    calcMode,
+    clothingDiscount3,
+    clothingDiscount6,
     createdAt,
     updatedAt,
   } = category;
@@ -187,6 +204,9 @@ function stripTerms(category: CategoryWithTerms | Category): Category {
     includeFirstPaymentInMarkup,
     guarantorFreeMax,
     guarantorOneMax,
+    calcMode,
+    clothingDiscount3,
+    clothingDiscount6,
     amountMin,
     amountMax,
     createdAt,
@@ -224,6 +244,9 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
     amountMax: "",
     guarantorFree: "",
     guarantorOne: "",
+    calcMode: "standard",
+    discount3: "",
+    discount6: "",
   });
   const [baseline, setBaseline] = useState(() =>
     snapshot(
@@ -235,6 +258,9 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
         amountMax: "",
         guarantorFree: "",
         guarantorOne: "",
+        calcMode: "standard",
+        discount3: "",
+        discount6: "",
       },
       emptyRows(),
     ),
@@ -252,7 +278,9 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
 
   const dirty = detail !== null && snapshot(draftMeta, draftRows) !== baseline;
   const rowStates = draftRows.map(getRowState);
-  const errorCount = rowStates.filter((row) => row.status === "error").length;
+  const isClothing = draftMeta.calcMode === "clothing";
+  // The term table is hidden in clothing mode, so its half-filled rows must not block saving.
+  const errorCount = isClothing ? 0 : rowStates.filter((row) => row.status === "error").length;
   const enabledCount = rowStates.filter((row) => row.status === "on").length;
   const exampleCostValue = Number(exampleCost.replace(/\D/g, "")) || 0;
 
@@ -534,15 +562,26 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
       return;
     }
 
+    const clothingDiscount3 = parseNumber(draftMeta.discount3);
+    const clothingDiscount6 = parseNumber(draftMeta.discount6);
+    const discountValid = (value: number | null) => value !== null && value >= 0 && value < 100;
+    if (isClothing && (!discountValid(clothingDiscount3) || !discountValid(clothingDiscount6))) {
+      setError("Скидки для компании рассрочки: число от 0 до 99,99%.");
+      return;
+    }
+
     setBusy("save");
     setError(null);
     setNotice(null);
     try {
-      const terms = rowStates.map((row, index) => ({
-        months: index + 1,
-        markupPercent: row.markup.value,
-        minDownPaymentPercent: row.minDp.value,
-      }));
+      const terms = rowStates.map((row, index) => {
+        const valid = row.status !== "error";
+        return {
+          months: index + 1,
+          markupPercent: valid ? row.markup.value : null,
+          minDownPaymentPercent: valid ? row.minDp.value : null,
+        };
+      });
       const saved = await request<CategoryWithTerms>(token, `/api/categories/${detail.id}/settings`, {
         method: "PUT",
         body: {
@@ -553,6 +592,8 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
           amountMax,
           guarantorFreeMax,
           guarantorOneMax,
+          calcMode: draftMeta.calcMode,
+          ...(isClothing ? { clothingDiscount3, clothingDiscount6 } : {}),
           terms,
         },
       });
@@ -685,22 +726,67 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
                   </span>
                 </label>
 
-                <label className={styles.toggleRow}>
-                  <input
-                    type="checkbox"
-                    checked={draftMeta.include}
-                    onChange={(event) => setDraftMeta((prev) => ({ ...prev, include: event.target.checked }))}
-                  />
-                  <span className={styles.switch} />
-                  <span className={styles.toggleText}>
-                    Включать первый взнос в наценку
-                    <small>
-                      {draftMeta.include
-                        ? "Сейчас: наценка начисляется на полную стоимость товара."
-                        : "Сейчас: наценка начисляется только на остаток после первого взноса."}
-                    </small>
-                  </span>
-                </label>
+                {detail.partnerId && (
+                  <label className={styles.toggleRow}>
+                    <input
+                      type="checkbox"
+                      checked={isClothing}
+                      onChange={(event) =>
+                        setDraftMeta((prev) => ({ ...prev, calcMode: event.target.checked ? "clothing" : "standard" }))
+                      }
+                    />
+                    <span className={styles.switch} />
+                    <span className={styles.toggleText}>
+                      Режим «Одежда»
+                      <small>
+                        Клиент платит стоимость за наличку частями на 3 или 6 мес. (платёж округляется вверх до 50 ₽).
+                        Компания рассрочки получает товар за наличную стоимость минус скидку ниже, округлено вниз до
+                        50 ₽. Таблица наценок не используется.
+                      </small>
+                    </span>
+                  </label>
+                )}
+
+                {isClothing && (
+                  <div className={styles.bulk}>
+                    <span>Скидка для компании рассрочки: 3 мес.</span>
+                    <input
+                      className={styles.bulkInput}
+                      inputMode="decimal"
+                      aria-label="Скидка для компании рассрочки на 3 месяца, %"
+                      value={draftMeta.discount3}
+                      onChange={(event) => setDraftMeta((prev) => ({ ...prev, discount3: event.target.value }))}
+                    />
+                    <span>%, 6 мес.</span>
+                    <input
+                      className={styles.bulkInput}
+                      inputMode="decimal"
+                      aria-label="Скидка для компании рассрочки на 6 месяцев, %"
+                      value={draftMeta.discount6}
+                      onChange={(event) => setDraftMeta((prev) => ({ ...prev, discount6: event.target.value }))}
+                    />
+                    <span>%</span>
+                  </div>
+                )}
+
+                {!isClothing && (
+                  <label className={styles.toggleRow}>
+                    <input
+                      type="checkbox"
+                      checked={draftMeta.include}
+                      onChange={(event) => setDraftMeta((prev) => ({ ...prev, include: event.target.checked }))}
+                    />
+                    <span className={styles.switch} />
+                    <span className={styles.toggleText}>
+                      Включать первый взнос в наценку
+                      <small>
+                        {draftMeta.include
+                          ? "Сейчас: наценка начисляется на полную стоимость товара."
+                          : "Сейчас: наценка начисляется только на остаток после первого взноса."}
+                      </small>
+                    </span>
+                  </label>
+                )}
 
                 <div className={styles.bulk}>
                   <span>Сумма товара от</span>
@@ -762,11 +848,13 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
                   «Сохранить».
                 </p>
 
-                {draftMeta.isActive && enabledCount === 0 && (
+                {draftMeta.isActive && !isClothing && enabledCount === 0 && (
                   <p className={styles.error}>Категория не появится в калькуляторе: нет ни одного заполненного срока.</p>
                 )}
               </div>
 
+              {!isClothing && (
+                <>
               <div className={styles.editorSection}>
                 <div className={styles.toolbar}>
                   <button type="button" className={styles.ghostBtn} disabled={busy === "template"} onClick={() => void handleTemplate()}>
@@ -942,6 +1030,8 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
                   </tbody>
                 </table>
               </div>
+                </>
+              )}
 
               <div className={styles.saveBar}>
                 <span className={dirty ? `${styles.saveState} ${styles.saveStateDirty}` : styles.saveState}>
@@ -949,7 +1039,9 @@ export function CategoriesPanel({ token, onUnauthorized, onDirtyChange }: Catego
                     ? `Исправьте строки с ошибками: ${errorCount}`
                     : dirty
                       ? "Есть несохранённые изменения"
-                      : `Сохранено · сроков в калькуляторе: ${enabledCount}`}
+                      : isClothing
+                        ? "Сохранено · режим «Одежда», сроки 3 и 6 мес."
+                        : `Сохранено · сроков в калькуляторе: ${enabledCount}`}
                 </span>
                 <div className={styles.saveActions}>
                   <button type="button" className={styles.ghostBtn} disabled={!dirty || busy === "save"} onClick={handleReset}>

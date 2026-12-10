@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto'
 import type {
+  CategoryCalcMode,
   CategorySettingsUpdateInput,
   CategoryTermSetting,
   ProductCategory,
@@ -10,6 +11,9 @@ import type {
   PublicCategoryConfig,
 } from '../types/category'
 import {
+  CLOTHING_MONTHS,
+  DEFAULT_CLOTHING_DISCOUNT_3,
+  DEFAULT_CLOTHING_DISCOUNT_6,
   DEFAULT_AMOUNT_MAX,
   DEFAULT_AMOUNT_MIN,
   DEFAULT_GUARANTOR_FREE_MAX,
@@ -36,6 +40,9 @@ function mapRowToCategory(row: Record<string, unknown>): ProductCategory {
     amountMax: Number(row.amount_max ?? DEFAULT_AMOUNT_MAX),
     guarantorFreeMax: Number(row.guarantor_free_max ?? DEFAULT_GUARANTOR_FREE_MAX),
     guarantorOneMax: Number(row.guarantor_one_max ?? DEFAULT_GUARANTOR_ONE_MAX),
+    calcMode: row.calc_mode === 'clothing' ? 'clothing' : 'standard',
+    clothingDiscount3: Number(row.clothing_discount_3 ?? DEFAULT_CLOTHING_DISCOUNT_3),
+    clothingDiscount6: Number(row.clothing_discount_6 ?? DEFAULT_CLOTHING_DISCOUNT_6),
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
   }
@@ -101,6 +108,24 @@ export function assertGuarantorThresholds(guarantorFreeMax: number, guarantorOne
       { statusCode: 400 },
     )
   }
+}
+
+function assertCalcModeAllowed(calcMode: CategoryCalcMode, partnerId: string | null): void {
+  if (calcMode === 'clothing' && !partnerId) {
+    throw Object.assign(new Error('Режим «Одежда» доступен только для категорий партнёра.'), {
+      statusCode: 400,
+    })
+  }
+}
+
+function resolveClothingDiscount(value: number | undefined, fallback: number, months: number): number {
+  const discount = value ?? fallback
+  if (!Number.isFinite(discount) || discount < 0 || discount >= 100) {
+    throw Object.assign(new Error(`Скидка для ${months} мес. должна быть от 0 до 99,99%.`), {
+      statusCode: 400,
+    })
+  }
+  return Number(discount.toFixed(2))
 }
 
 function resolveAmountLimits(
@@ -189,6 +214,9 @@ export async function seedDefaultGlobalCategoryIfNeeded(): Promise<void> {
     amountMax: DEFAULT_AMOUNT_MAX,
     guarantorFreeMax: DEFAULT_GUARANTOR_FREE_MAX,
     guarantorOneMax: DEFAULT_GUARANTOR_ONE_MAX,
+    calcMode: 'standard',
+    clothingDiscount3: DEFAULT_CLOTHING_DISCOUNT_3,
+    clothingDiscount6: DEFAULT_CLOTHING_DISCOUNT_6,
     createdAt: now,
     updatedAt: now,
   }
@@ -276,6 +304,8 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
 
   const amounts = resolveAmountLimits(input.amountMin, input.amountMax)
   const guarantors = resolveGuarantorThresholds(input.guarantorFreeMax, input.guarantorOneMax)
+  const calcMode = input.calcMode ?? 'standard'
+  assertCalcModeAllowed(calcMode, partnerId)
 
   const category: ProductCategory = {
     id: generateId(),
@@ -288,14 +318,17 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
     amountMax: amounts.amountMax,
     guarantorFreeMax: guarantors.guarantorFreeMax,
     guarantorOneMax: guarantors.guarantorOneMax,
+    calcMode,
+    clothingDiscount3: DEFAULT_CLOTHING_DISCOUNT_3,
+    clothingDiscount6: DEFAULT_CLOTHING_DISCOUNT_6,
     createdAt: now,
     updatedAt: now,
   }
 
   await db.query(
     `INSERT INTO product_categories
-      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, guarantor_free_max, guarantor_one_max, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      (id, partner_id, name, sort_order, is_active, include_first_payment_in_markup, amount_min, amount_max, guarantor_free_max, guarantor_one_max, created_at, updated_at, calc_mode)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
     [
       category.id,
       category.partnerId,
@@ -309,6 +342,7 @@ export async function createCategory(input: ProductCategoryInput): Promise<Produ
       category.guarantorOneMax,
       category.createdAt,
       category.updatedAt,
+      category.calcMode,
     ],
   )
 
@@ -476,6 +510,10 @@ export async function updateCategorySettings(
 
   const amounts = resolveAmountLimits(input.amountMin, input.amountMax)
   const guarantors = resolveGuarantorThresholds(input.guarantorFreeMax, input.guarantorOneMax)
+  const calcMode = input.calcMode ?? existing.calcMode
+  assertCalcModeAllowed(calcMode, existing.partnerId)
+  const clothingDiscount3 = resolveClothingDiscount(input.clothingDiscount3, existing.clothingDiscount3, 3)
+  const clothingDiscount6 = resolveClothingDiscount(input.clothingDiscount6, existing.clothingDiscount6, 6)
 
   const validationError = validateTermsPayload(input.terms)
   if (validationError) {
@@ -508,7 +546,10 @@ export async function updateCategorySettings(
          amount_max = $6,
          guarantor_free_max = $7,
          guarantor_one_max = $8,
-         updated_at = $9
+         updated_at = $9,
+         calc_mode = $10,
+         clothing_discount_3 = $11,
+         clothing_discount_6 = $12
      WHERE id = $1`,
     [
       id,
@@ -520,6 +561,9 @@ export async function updateCategorySettings(
       guarantors.guarantorFreeMax,
       guarantors.guarantorOneMax,
       updatedAt,
+      calcMode,
+      clothingDiscount3,
+      clothingDiscount6,
     ],
   )
 
@@ -539,7 +583,10 @@ export async function deleteCategory(id: string): Promise<boolean> {
 function toPublicCategory(category: ProductCategoryWithTerms): PublicCategoryConfig | null {
   if (!category.isActive) return null
 
-  const terms = category.terms
+  // Clothing math ignores the markup table; terms only tell the landing which periods exist.
+  const terms = category.calcMode === 'clothing'
+    ? CLOTHING_MONTHS.map((months) => ({ months, markupPercent: 0, minDownPaymentPercent: 0 }))
+    : category.terms
     .filter(
       (t) =>
         t.markupPercent !== null &&
@@ -563,6 +610,9 @@ function toPublicCategory(category: ProductCategoryWithTerms): PublicCategoryCon
     amountMax: category.amountMax,
     guarantorFreeMax: category.guarantorFreeMax,
     guarantorOneMax: category.guarantorOneMax,
+    calcMode: category.calcMode,
+    clothingDiscount3: category.clothingDiscount3,
+    clothingDiscount6: category.clothingDiscount6,
     terms,
   }
 }

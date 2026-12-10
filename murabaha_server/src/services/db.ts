@@ -131,6 +131,15 @@ export async function initDb(): Promise<void> {
   await db.query(`
     ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS guarantor_one_max INTEGER NOT NULL DEFAULT 100000
   `)
+  await db.query(`
+    ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS calc_mode TEXT NOT NULL DEFAULT 'standard'
+  `)
+  await db.query(`
+    ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS clothing_discount_3 NUMERIC(6, 2) NOT NULL DEFAULT 13
+  `)
+  await db.query(`
+    ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS clothing_discount_6 NUMERIC(6, 2) NOT NULL DEFAULT 20
+  `)
 
   await db.query(`
     CREATE INDEX IF NOT EXISTS idx_product_categories_partner

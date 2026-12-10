@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { apiUrl } from "@/lib/api";
 import {
+  DEFAULT_CLOTHING_DISCOUNT_3,
+  DEFAULT_CLOTHING_DISCOUNT_6,
   DEFAULT_GUARANTOR_FREE_MAX,
   DEFAULT_GUARANTOR_ONE_MAX,
   FALLBACK_CATEGORY,
@@ -21,8 +23,15 @@ export type CalculatorConfigState = {
 
 function usableCategories(config: CalculatorConfig): CalculatorCategory[] {
   return config.categories
-    .map((category) => ({
+    .map((category): CalculatorCategory => ({
       ...category,
+      calcMode: category.calcMode === "clothing" ? "clothing" : "standard",
+      clothingDiscount3: Number.isFinite(category.clothingDiscount3)
+        ? category.clothingDiscount3
+        : DEFAULT_CLOTHING_DISCOUNT_3,
+      clothingDiscount6: Number.isFinite(category.clothingDiscount6)
+        ? category.clothingDiscount6
+        : DEFAULT_CLOTHING_DISCOUNT_6,
       amountMin: Number.isFinite(category.amountMin) ? category.amountMin : MIN_COST,
       amountMax: Number.isFinite(category.amountMax) ? category.amountMax : MAX_COST,
       guarantorFreeMax: Number.isFinite(category.guarantorFreeMax)

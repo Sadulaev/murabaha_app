@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedText } from "../AnimatedText";
 import {
+  CLOTHING_MONTHS,
+  calculateClothingInstallment,
+  getClothingDiscount,
   calculateInstallment,
   costScaleMidpoint,
   costToSlider,
@@ -14,6 +17,7 @@ import {
   snapToTerm,
   FALLBACK_CATEGORY,
   type CalculatorCategory,
+  type ClothingMonths,
 } from "@/lib/calculator";
 import styles from "./CalculatorSection.module.css";
 
@@ -54,8 +58,11 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
   // What the user asked for; the effective value is clamped to the selected term's limits.
   const [desiredFirstPayment, setDesiredFirstPayment] = useState(30000);
   const [desiredPeriod, setDesiredPeriod] = useState(6);
+  const [clothingPeriod, setClothingPeriod] = useState<ClothingMonths>(3);
+  const [clothingFirstPayment, setClothingFirstPayment] = useState(0);
 
   const category = categories.find((item) => item.id === categoryId) ?? categories[0] ?? FALLBACK_CATEGORY;
+  const isClothing = category.calcMode === "clothing";
   const terms = category.terms.length > 0 ? category.terms : FALLBACK_CATEGORY.terms;
   const amountMin = category.amountMin;
   const amountMax = category.amountMax;
@@ -78,6 +85,14 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
       }),
     [category.includeFirstPaymentInMarkup, cost, firstPayment, period, term.markupPercent],
   );
+
+  const clothingDownPayment = clamp(clothingFirstPayment, 0, Math.max(cost - 1, 0));
+  const clothing = calculateClothingInstallment({
+    cashPrice: cost,
+    firstPayment: clothingDownPayment,
+    period: clothingPeriod,
+    discountPercent: getClothingDiscount(category, clothingPeriod),
+  });
 
   const guarantorsCount = getGuarantorsCount(cost, {
     guarantorFreeMax: category.guarantorFreeMax,
@@ -151,7 +166,7 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
               )}
 
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>Стоимость товара</span>
+                <span className={styles.fieldLabel}>{isClothing ? "Стоимость за наличку" : "Стоимость товара"}</span>
                 <div className={styles.inputRow}>
                   <input
                     type="text"
@@ -178,6 +193,61 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
                 </div>
               </label>
 
+              {isClothing ? (
+                <>
+                  <div className={styles.field} role="radiogroup" aria-labelledby="clothing-term-label">
+                    <span id="clothing-term-label" className={styles.fieldLabel}>
+                      Срок рассрочки
+                    </span>
+                    <div className={styles.categoryGroup}>
+                      {CLOTHING_MONTHS.map((months) => {
+                        const selected = months === clothingPeriod;
+                        return (
+                          <label
+                            key={months}
+                            className={selected ? `${styles.categoryOption} ${styles.categoryOptionActive}` : styles.categoryOption}
+                          >
+                            <input
+                              type="radio"
+                              name="clothing-term"
+                              className="srOnly"
+                              value={months}
+                              checked={selected}
+                              onChange={() => setClothingPeriod(months)}
+                            />
+                            {months} {formatMonths(months)}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className={styles.field}>
+                    <span className={styles.fieldHeader}>
+                      <span className={styles.fieldLabel}>Стоимость для компании рассрочки</span>
+                      <span className={styles.fieldValue}>{formatAmount(clothing.companyCost)} руб</span>
+                    </span>
+                    <span className={styles.periodHint}>
+                      Стоимость за наличку минус {formatPercent(clothing.discountPercent)}, округлено вниз до 50 руб.
+                    </span>
+                  </div>
+
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Первоначальный взнос (необязательно)</span>
+                    <div className={styles.inputRow}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatAmount(clothingDownPayment)}
+                        onChange={(event) => setClothingFirstPayment(parseDigits(event.target.value))}
+                      />
+                      <span>руб</span>
+                    </div>
+                    <span className={styles.periodHint}>Не влияет на стоимость для компании, уменьшает ежемесячный платёж.</span>
+                  </label>
+                </>
+              ) : (
+                <>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Первоначальный взнос</span>
                 <div className={styles.inputRow}>
@@ -237,12 +307,63 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
                   </span>
                 )}
               </label>
+                </>
+              )}
             </AnimatedText>
           </div>
 
           <div className={styles.resultColumn}>
             <AnimatedText as="div" active={active} delay={260} className={styles.resultCard}>
               <div className={styles.resultBody}>
+                {isClothing ? (
+                  <>
+                    <div className={styles.resultHeader}>
+                      <span className={styles.resultLabel}>Ежемесячный платёж</span>
+                      <strong className={styles.resultValue}>{formatAmount(clothing.monthlyPayment)} руб</strong>
+                    </div>
+
+                    <div className={styles.resultGrid}>
+                      <div className={styles.summaryCard}>
+                        <span>Итоговая сумма для клиента</span>
+                        <strong>{formatAmount(clothing.summaryPayment)} руб</strong>
+                      </div>
+                      <div className={styles.summaryCard}>
+                        <span>Для компании рассрочки</span>
+                        <strong>{formatAmount(clothing.companyCost)} руб</strong>
+                      </div>
+                    </div>
+
+                    <div className={styles.selectionList}>
+                      {categories.length > 1 && (
+                        <div>
+                          <span>Категория</span>
+                          <strong>{category.name}</strong>
+                        </div>
+                      )}
+                      <div>
+                        <span>Стоимость за наличку</span>
+                        <strong>{formatAmount(cost)} руб</strong>
+                      </div>
+                      {clothingDownPayment > 0 && (
+                        <div>
+                          <span>Первый взнос</span>
+                          <strong>{formatAmount(clothingDownPayment)} руб</strong>
+                        </div>
+                      )}
+                      <div>
+                        <span>Срок</span>
+                        <strong>
+                          {clothingPeriod} {formatMonths(clothingPeriod)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Поручителей</span>
+                        <strong>{guarantorsCount}</strong>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
                 <div className={styles.resultHeader}>
                   <span className={styles.resultLabel}>Ежемесячный платёж</span>
                   <strong className={styles.resultValue}>{formatAmount(result.monthlyPayment)} руб</strong>
@@ -285,6 +406,8 @@ export function CalculatorSection({ active, onNext, categories }: CalculatorSect
                     <strong>{guarantorsCount}</strong>
                   </div>
                 </div>
+                  </>
+                )}
 
                 <p className={styles.note}>Расчёт предварительный. Точные условия уточняйте у менеджера.</p>
 

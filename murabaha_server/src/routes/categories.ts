@@ -9,8 +9,13 @@ import {
   updateCategorySettings,
   buildDefaultTermSettings,
 } from '../services/categories'
-import { calculateCategoryInstallment } from '../services/calculator'
-import { getGuarantorsCount, type CategoryTermSetting } from '../types/category'
+import { calculateCategoryInstallment, calculateClothingInstallment } from '../services/calculator'
+import {
+  getClothingDiscount,
+  getGuarantorsCount,
+  parseCalcMode,
+  type CategoryTermSetting,
+} from '../types/category'
 
 const router = Router()
 
@@ -100,6 +105,38 @@ router.post('/calculate', async (req: Request, res: Response): Promise<void> => 
       return
     }
 
+    const guarantorsCount = getGuarantorsCount(cost, {
+      guarantorFreeMax: category.guarantorFreeMax,
+      guarantorOneMax: category.guarantorOneMax,
+    })
+
+    if (category.calcMode === 'clothing') {
+      const discountPercent = getClothingDiscount(category, period)
+      if (discountPercent === null) {
+        res.status(400).json({ error: 'Для одежды доступен срок 3 или 6 мес.' })
+        return
+      }
+      const clothing = calculateClothingInstallment({
+        cashPrice: cost,
+        firstPayment: Number.isFinite(firstPayment) ? firstPayment : 0,
+        period,
+        discountPercent,
+      })
+      if (!clothing.ok) {
+        res.status(400).json({ error: clothing.error })
+        return
+      }
+      res.json({
+        categoryId: category.id,
+        categoryName: category.name,
+        calcMode: category.calcMode,
+        period,
+        guarantorsCount,
+        ...clothing,
+      })
+      return
+    }
+
     const term = category.terms.find((t) => t.months === period)
     if (
       !term ||
@@ -131,10 +168,7 @@ router.post('/calculate', async (req: Request, res: Response): Promise<void> => 
       period,
       markupPercent: term.markupPercent,
       minDownPaymentPercent: term.minDownPaymentPercent,
-      guarantorsCount: getGuarantorsCount(cost, {
-        guarantorFreeMax: category.guarantorFreeMax,
-        guarantorOneMax: category.guarantorOneMax,
-      }),
+      guarantorsCount,
       ...result,
     })
   } catch (err) {
@@ -247,6 +281,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       amountMax: readAmountLimit(body.amountMax),
       guarantorFreeMax: readAmountLimit(body.guarantorFreeMax),
       guarantorOneMax: readAmountLimit(body.guarantorOneMax),
+      calcMode: parseCalcMode(body.calcMode),
     })
     res.status(201).json(category)
   } catch (err) {
@@ -346,6 +381,12 @@ router.put('/:id/settings', async (req: Request, res: Response): Promise<void> =
     return
   }
 
+  const calcMode = parseCalcMode(body.calcMode)
+  if (body.calcMode !== undefined && !calcMode) {
+    res.status(400).json({ error: 'Некорректный calcMode.' })
+    return
+  }
+
   const amountMin = readAmountLimit(body.amountMin)
   const amountMax = readAmountLimit(body.amountMax)
   const guarantorFreeMax = readAmountLimit(body.guarantorFreeMax)
@@ -373,6 +414,9 @@ router.put('/:id/settings', async (req: Request, res: Response): Promise<void> =
       amountMax,
       guarantorFreeMax,
       guarantorOneMax,
+      calcMode,
+      clothingDiscount3: readAmountLimit(body.clothingDiscount3),
+      clothingDiscount6: readAmountLimit(body.clothingDiscount6),
       terms,
     })
     if (!updated) {

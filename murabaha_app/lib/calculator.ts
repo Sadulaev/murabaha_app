@@ -22,9 +22,19 @@ export type CalculatorTerm = {
   minDownPaymentPercent: number;
 };
 
+export const DEFAULT_CLOTHING_DISCOUNT_3 = 13;
+export const DEFAULT_CLOTHING_DISCOUNT_6 = 20;
+
+/** `clothing` is partner-only: see `calculateClothingInstallment`. */
+export type CalculatorMode = "standard" | "clothing";
+
 export type CalculatorCategory = {
   id: string;
   name: string;
+  calcMode: CalculatorMode;
+  /** Clothing mode: percent off the cash price for the installment company, per period. */
+  clothingDiscount3: number;
+  clothingDiscount6: number;
   includeFirstPaymentInMarkup: boolean;
   /** Inclusive product-cost bounds, in rubles. */
   amountMin: number;
@@ -74,6 +84,9 @@ export function buildDefaultTerms(): CalculatorTerm[] {
 export const FALLBACK_CATEGORY: CalculatorCategory = {
   id: FALLBACK_CATEGORY_ID,
   name: "Общая",
+  calcMode: "standard",
+  clothingDiscount3: DEFAULT_CLOTHING_DISCOUNT_3,
+  clothingDiscount6: DEFAULT_CLOTHING_DISCOUNT_6,
   includeFirstPaymentInMarkup: true,
   amountMin: MIN_COST,
   amountMax: MAX_COST,
@@ -302,5 +315,57 @@ export function calculateInstallment({
     summaryPayment,
     monthlyAdditionalPayment: roundToLowerHundred(markupAmount / period),
     markupPercent,
+  };
+}
+
+export const CLOTHING_MONTHS = [3, 6] as const;
+
+export type ClothingMonths = (typeof CLOTHING_MONTHS)[number];
+
+export function getClothingDiscount(category: CalculatorCategory, months: ClothingMonths): number {
+  return months === 3 ? category.clothingDiscount3 : category.clothingDiscount6;
+}
+
+export type ClothingResult = {
+  companyCost: number;
+  discountPercent: number;
+  monthlyPayment: number;
+  summaryPayment: number;
+};
+
+export function roundDownTo50(value: number): number {
+  return Math.floor(value / 50) * 50;
+}
+
+export function roundUpTo50(value: number): number {
+  return Math.ceil(value / 50) * 50;
+}
+
+/**
+ * Same formula as murabaha_server/src/services/calculator.ts.
+ * The client pays the cash price with no markup; the down payment only shrinks the monthly part.
+ */
+export function calculateClothingInstallment({
+  cashPrice,
+  firstPayment,
+  period,
+  discountPercent,
+}: {
+  cashPrice: number;
+  firstPayment: number;
+  period: number;
+  discountPercent: number;
+}): ClothingResult {
+  if (cashPrice <= 0) {
+    return { companyCost: 0, discountPercent, monthlyPayment: 0, summaryPayment: 0 };
+  }
+
+  const paidUpfront = Math.min(Math.max(firstPayment, 0), cashPrice);
+  const monthlyPayment = roundUpTo50((cashPrice - paidUpfront) / period);
+  return {
+    companyCost: roundDownTo50(cashPrice * (1 - discountPercent / 100)),
+    discountPercent,
+    monthlyPayment,
+    summaryPayment: paidUpfront + monthlyPayment * period,
   };
 }
